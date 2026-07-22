@@ -14,6 +14,7 @@ export * from './AnnotationView';
 export * from './ClassNameButton';
 export * from './Counter';
 export * from './FocusHandler';
+export * from './HtmlConversionModal';
 export * from './LinkButtons';
 export * from './LinkModal';
 export * from './MarkupView';

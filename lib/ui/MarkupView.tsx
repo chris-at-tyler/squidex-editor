@@ -65,6 +65,6 @@ export const MarkupView = ({ editable, mode, onChange, value }: MarkupViewProps)
     }, [editable, onChange]);
 
     return (
-        <AceEditor mode={aceMode} value={editValue} height='100%' width='100%' readOnly={!editable} onChange={doChange} wrapEnabled />
+        <AceEditor mode={aceMode} value={editValue} height='100%' width='100%' readOnly={!editable} onChange={doChange} setOptions={{ useWorker: false }} wrapEnabled />
     );
 };

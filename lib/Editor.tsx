@@ -14,8 +14,8 @@ import * as React from 'react';
 import { cx, ExtensionCodeBlockTheme } from 'remirror';
 import { AnnotationExtension, BlockquoteExtension, BoldExtension, BulletListExtension, CodeBlockExtension, CodeExtension, HardBreakExtension, HeadingExtension, HorizontalRuleExtension, ImageExtension, ItalicExtension, LinkExtension, ListItemExtension, MarkdownExtension, OrderedListExtension, StrikeExtension, TrailingNodeExtension, UnderlineExtension } from 'remirror/extensions';
 import { BackspaceKeyExtension, ClassNameExtension, ClipboardExtension, ContentLinkExtension, CustomImageView, OnChangeLink, PlainHtmlExtension } from './extensions';
-import { EditorProps } from './props';
-import { AddAITextButton, AddAssetsButton, AddContentsButton, AddHtmlButton, AnnotateButton, AnnotationView, ClassNameButton, Counter, FocusHandler, LinkButtons, LinkModal, MarkupView, TitleModal } from './ui';
+import { EditorProps, EditorValue } from './props';
+import { AddAITextButton, AddAssetsButton, AddContentsButton, AddHtmlButton, AnnotateButton, AnnotationView, ClassNameButton, Counter, FocusHandler, HtmlConversionModal, LinkButtons, LinkModal, MarkupView, StopClick, TitleModal } from './ui';
 import { Icon } from './ui/internal';
 import { EditableNode, htmlToMarkdown, markdownToHtml, supportedLanguages, useDebounceBoolean, useStoredBoolean } from './utils';
 import './Editor.scss';
@@ -56,7 +56,12 @@ export const Editor = (props: EditorProps) => {
 
     const [modalTitle, setModalTitle] = React.useState<EditableNode | undefined | null>();
     const [modalLink, setModalLink] = React.useState<boolean>(false);
-    const [markup, setMarkup] = React.useState<boolean>(false);
+    const [markup, setMarkup] = React.useState<boolean>(() => shouldStartInRawMode(mode, value));
+    const [markupValue, setMarkupValue] = React.useState<EditorValue>(value);
+    const [visualValue, setVisualValue] = React.useState<EditorValue>(value);
+    const [htmlConversion, setHtmlConversion] = React.useState<HtmlConversion>();
+    const valuePrevious = React.useRef<EditorValue>(value);
+    const visualValueChecked = React.useRef(false);
     const [toolbar, setToolbar] = useStoredBoolean('toolbar');
 
     const doOpenModalLink = React.useCallback(() => {
@@ -69,10 +74,6 @@ export const Editor = (props: EditorProps) => {
 
     const doCloseModalTitle = React.useCallback(() => {
         setModalTitle(null);
-    }, []);
-
-    const doToggleMarkup = React.useCallback(() => {
-        setMarkup(x => !x);
     }, []);
 
     const extensions = React.useCallback(() => {
@@ -139,7 +140,119 @@ export const Editor = (props: EditorProps) => {
         extensions,
     });
 
+    const normalizeHtml = React.useCallback((source: string) => {
+        const state = manager.createState({ content: source, stringHandler: 'html' });
+
+        return manager.store.helpers.getHTML(state);
+    }, [manager]);
+
+    React.useEffect(() => {
+        const valueChanged = valuePrevious.current !== value;
+        if (!valueChanged && visualValueChecked.current) {
+            return;
+        }
+
+        valuePrevious.current = value;
+        visualValueChecked.current = true;
+
+        if (mode !== 'Html') {
+            return;
+        }
+
+        if (markup) {
+            if (valueChanged) {
+                setMarkupValue(value);
+            }
+
+            return;
+        }
+
+        const source = typeof value === 'string' ? value : '';
+
+        if (valueChanged) {
+            setVisualValue(value);
+        }
+
+        try {
+            if (normalizeHtml(source) === source) {
+                return;
+            }
+        } catch {
+            // Unsupported values must stay in the raw editor.
+        }
+
+        setMarkupValue(value);
+        setMarkup(true);
+    }, [markup, mode, normalizeHtml, value]);
+
+    const getMarkupValue = React.useCallback((): EditorValue => {
+        const context = getContext();
+        if (!context) {
+            return value;
+        }
+
+        const { doc } = context.getState();
+
+        switch (mode) {
+            case 'Markdown':
+                return context.helpers.getMarkdown({ doc } as never);
+            case 'Html':
+                return context.helpers.getHTML({ doc } as never);
+            default:
+                return doc;
+        }
+    }, [getContext, mode, value]);
+
+    const doToggleMarkup = React.useCallback(() => {
+        if (!markup) {
+            setMarkupValue(getMarkupValue());
+            setMarkup(true);
+            return;
+        }
+
+        if (mode === 'Html') {
+            const source = typeof markupValue === 'string' ? markupValue : '';
+
+            try {
+                const normalized = normalizeHtml(source);
+
+                if (normalized !== source) {
+                    setHtmlConversion({ normalized });
+                    return;
+                }
+
+                setVisualValue(source);
+                getContext()?.setContent(source);
+            } catch (error) {
+                setHtmlConversion({ error: getErrorMessage(error) });
+                return;
+            }
+        }
+
+        setMarkup(false);
+    }, [getContext, getMarkupValue, markup, markupValue, mode, normalizeHtml]);
+
+    const doCloseHtmlConversion = React.useCallback(() => {
+        setHtmlConversion(undefined);
+    }, []);
+
+    const doConvertHtml = React.useCallback(() => {
+        const normalized = htmlConversion?.normalized;
+        if (normalized === undefined) {
+            return;
+        }
+
+        setMarkupValue(normalized);
+        setVisualValue(normalized);
+        getContext()?.setContent(normalized);
+        onChange?.(normalized);
+        setHtmlConversion(undefined);
+        setMarkup(false);
+    }, [getContext, htmlConversion, onChange]);
+
     const doChangeMarkup = React.useCallback((value: string) => {
+        setMarkupValue(value);
+
         if (mode === 'Html') {
             onChange?.(value);
         } else {
@@ -149,12 +262,12 @@ export const Editor = (props: EditorProps) => {
 
     const markupLabel = React.useMemo(() => {
         if (markup) {
-            return 'Show visual editor';
+            return mode === 'Html' ? 'Open visual editor' : 'Show visual editor';
         }
 
         switch (mode) {
             case 'Html':
-                return 'Edit HTML source';
+                return 'Edit raw text';
             case 'Markdown':
                 return 'Edit Markdown';
             default:
@@ -238,7 +351,7 @@ export const Editor = (props: EditorProps) => {
 
                             <fieldset className='squidex-editor-menu-group'>
                                 <CommandButtonGroup>
-                                    <CommandButton commandName='toggleMarkup' enabled={!isDisabled} onSelect={doToggleMarkup} label={markupLabel}
+                                    <CommandButton commandName='toggleMarkup' enabled={!isDisabled} onSelect={doToggleMarkup} label={markupLabel} aria-label={markupLabel}
                                         icon={<Icon type={markup ? 'Preview' : 'Edit'} />} />
                                 </CommandButtonGroup>
                             </fieldset>
@@ -247,14 +360,25 @@ export const Editor = (props: EditorProps) => {
 
                     <FocusHandler className='squidex-editor-main'>
                         <div>
-                            <OnChangeLink mode={mode} onChange={onChange} value={value} />
+                            {(!markup || mode !== 'Html') &&
+                                <OnChangeLink mode={mode} onChange={onChange} value={mode === 'Html' ? visualValue : value} />
+                            }
 
                             <EditorComponent />
 
                             {markup ? (
-                                <>
-                                    <MarkupView value={value} mode={mode} editable={!isDisabled && mode !== 'State'} onChange={doChangeMarkup} />
-                                </>
+                                <StopClick>
+                                    <MarkupView value={markupValue} mode={mode} editable={!isDisabled && mode !== 'State'} onChange={doChangeMarkup} />
+
+                                    {mode === 'Html' && htmlConversion &&
+                                        <HtmlConversionModal
+                                            error={htmlConversion.error}
+                                            normalized={htmlConversion.normalized}
+                                            onClose={doCloseHtmlConversion}
+                                            onConvert={doConvertHtml}
+                                        />
+                                    }
+                                </StopClick>
                             ) : (
                                 <>
                                     {modalLink ? (
@@ -290,13 +414,66 @@ export const Editor = (props: EditorProps) => {
                             Floating Toolbar
                         </label>
 
-                        <Counter />
+                        <Counter html={markup && mode === 'Html' ? (typeof markupValue === 'string' ? markupValue : '') : undefined} />
                     </div>
                 </Remirror>
             </ThemeProvider>
         </AllStyledComponent>
     );
 };
+
+interface HtmlConversion {
+    error?: string;
+    normalized?: string;
+}
+
+function shouldStartInRawMode(mode: EditorProps['mode'], value: EditorValue) {
+    if (mode !== 'Html' || typeof value !== 'string') {
+        return false;
+    }
+
+    const template = document.createElement('template');
+    template.innerHTML = value;
+
+    for (const node of template.content.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) {
+            return true;
+        }
+
+        if (node.nodeType === Node.ELEMENT_NODE && !VISUAL_ROOT_ELEMENTS.has((node as Element).tagName)) {
+            return true;
+        }
+
+        if (node.nodeType !== Node.TEXT_NODE && node.nodeType !== Node.ELEMENT_NODE) {
+            return true;
+        }
+    }
+
+    return value.trim().length === 0;
+}
+
+function getErrorMessage(error: unknown) {
+    if (error instanceof Error && error.message) {
+        return error.message;
+    }
+
+    return 'The visual editor does not support this value.';
+}
+
+const VISUAL_ROOT_ELEMENTS = new Set([
+    'BLOCKQUOTE',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'HR',
+    'OL',
+    'P',
+    'PRE',
+    'UL',
+]);
 
 const ToolbarWrapper = ({ onLinkModal }: { onLinkModal: () => void }) => {
     const active = useActive<CodeBlockExtension>();

@@ -139,9 +139,28 @@ export const Editor = (props: EditorProps) => {
         extensions,
     });
 
-    const doChange = React.useCallback((value: string) => {
-        getContext()?.setContent(value);
-    }, [getContext]);
+    const doChangeMarkup = React.useCallback((value: string) => {
+        if (mode === 'Html') {
+            onChange?.(value);
+        } else {
+            getContext()?.setContent(value);
+        }
+    }, [getContext, mode, onChange]);
+
+    const markupLabel = React.useMemo(() => {
+        if (markup) {
+            return 'Show visual editor';
+        }
+
+        switch (mode) {
+            case 'Html':
+                return 'Edit HTML source';
+            case 'Markdown':
+                return 'Edit Markdown';
+            default:
+                return 'Show source (readonly)';
+        }
+    }, [markup, mode]);
 
     return (
         <AllStyledComponent>
@@ -219,13 +238,8 @@ export const Editor = (props: EditorProps) => {
 
                             <fieldset className='squidex-editor-menu-group'>
                                 <CommandButtonGroup>
-                                    {mode === 'Markdown' ? (
-                                        <CommandButton commandName='toggleMarkup' enabled onSelect={doToggleMarkup} label='Edit Markup'
-                                            icon={<Icon type='Edit' />} />
-                                    ) : (
-                                        <CommandButton commandName='toggleMarkup' enabled onSelect={doToggleMarkup} label='Show Markup (readonly)'
-                                            icon={<Icon type='Preview' />} />
-                                    )}
+                                    <CommandButton commandName='toggleMarkup' enabled={!isDisabled} onSelect={doToggleMarkup} label={markupLabel}
+                                        icon={<Icon type={markup ? 'Preview' : 'Edit'} />} />
                                 </CommandButtonGroup>
                             </fieldset>
                         </Toolbar>
@@ -239,7 +253,7 @@ export const Editor = (props: EditorProps) => {
 
                             {markup ? (
                                 <>
-                                    <MarkupView value={value} mode={mode} editable={mode === 'Markdown'} onChange={doChange} />
+                                    <MarkupView value={value} mode={mode} editable={!isDisabled && mode !== 'State'} onChange={doChangeMarkup} />
                                 </>
                             ) : (
                                 <>
